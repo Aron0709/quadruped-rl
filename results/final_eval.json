@@ -1,0 +1,35 @@
+{
+  "ppo": {
+    "episodes": 20,
+    "mean_forward_speed_mps": 0.6033831950069364,
+    "std_forward_speed_mps": 0.11264751154278449,
+    "mean_command_mps": 0.7106505757506444,
+    "mean_abs_tracking_error_mps": 0.10726738074370794,
+    "fall_rate": 0.0,
+    "mean_distance_m": 12.071037167671971,
+    "mean_return": 29.845584571893244,
+    "mean_episode_seconds": 20.0,
+    "mean_mech_power_w": 111.54362703068641
+  },
+  "ppo_no_domain_rand": {
+    "episodes": 20,
+    "mean_forward_speed_mps": 0.549908468021506,
+    "std_forward_speed_mps": 0.14477750613737497,
+    "mean_command_mps": 0.6446852171413109,
+    "mean_abs_tracking_error_mps": 0.09477674911980502,
+    "fall_rate": 0.0,
+    "mean_distance_m": 10.999727978076175,
+    "mean_return": 30.825981464036328,
+    "mean_episode_seconds": 20.0,
+    "mean_mech_power_w": 104.53149439930039
+  },
+  "gif_episode": {
+    "command_vx": 0.8,
+    "mean_vx": 0.6568531746672386,
+    "distance_m": 5.251431630435844,
+    "fell": false,
+    "steps": 400,
+    "ep_return": 11.378384847038332,
+    "mean_power_w": 122.80365812773785
+  }
+}

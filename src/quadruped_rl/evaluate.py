@@ -136,7 +136,8 @@ def _smooth(y: NDArray[np.float64], k: int = 50) -> NDArray[np.float64]:
     return np.convolve(y, np.ones(k) / k, mode="valid")
 
 
-def plot_learning_curves(runs: dict[str, Path], out: Path) -> None:
+def plot_learning_curves(runs: dict[str, Path], out: Path,
+                         mark_steps: float | None = None) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -154,6 +155,8 @@ def plot_learning_curves(runs: dict[str, Path], out: Path) -> None:
                 title="Forward velocity (command ~ U[0.3, 1.0] m/s)")
     axes[1].axhline(0.65, color="grey", ls="--", lw=1, label="mean command")
     for ax in axes:
+        if mark_steps is not None:
+            ax.axvline(mark_steps / 1e6, color="tab:red", ls=":", lw=1, label="released checkpoint")
         ax.grid(alpha=0.3)
         ax.legend(frameon=False, fontsize=8)
     fig.tight_layout()
@@ -163,7 +166,7 @@ def plot_learning_curves(runs: dict[str, Path], out: Path) -> None:
 
 
 def render_gif(policy: Policy, out: Path, seconds: float = 8.0, command_vx: float = 0.8,
-               size: tuple[int, int] = (300, 400), fps: int = 25, seed: int = 7) -> EpisodeStats:
+               size: tuple[int, int] = (255, 340), fps: int = 25, seed: int = 7) -> EpisodeStats:
     import imageio.v2 as imageio
 
     cfg = EnvConfig(episode_seconds=seconds, domain_randomization=False)
@@ -188,8 +191,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--plot", type=Path, default=None)
     p.add_argument("--compare", nargs="*", default=[], help="label=run_dir pairs for the plot")
     p.add_argument("--out", type=Path, default=None, help="write metrics JSON here")
+    p.add_argument("--plot-only", action="store_true", help="only draw the learning curves")
+    p.add_argument("--mark-steps", type=float, default=None, help="vertical line on the plot")
     args = p.parse_args(argv)
 
+    if args.plot_only:
+        plot_learning_curves({"PPO (full reward)": args.run}, args.plot or Path("media/curve.png"),
+                             args.mark_steps)
+        return
     results: dict[str, object] = {}
     policy = load_policy(args.run, args.checkpoint)
     results["ppo"] = evaluate(policy, args.episodes)
@@ -205,7 +214,7 @@ def main(argv: list[str] | None = None) -> None:
         for pair in args.compare:
             label, path = pair.split("=", 1)
             runs[label] = Path(path)
-        plot_learning_curves(runs, args.plot)
+        plot_learning_curves(runs, args.plot, args.mark_steps)
     text = json.dumps(results, indent=2)
     print(text)
     if args.out is not None:

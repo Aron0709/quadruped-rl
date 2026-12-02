@@ -138,3 +138,18 @@ def test_wall_clock_limit_stops_training() -> None:
                 batch_size=32, n_epochs=1, device="cpu")
     model.learn(10_000, callback=WallClockLimit(max_minutes=0.0))
     assert model.num_timesteps < 10_000
+
+
+def test_released_policy_walks_forward() -> None:
+    """Regression test: the committed checkpoint should move the robot forward without falling."""
+    from pathlib import Path
+
+    from quadruped_rl.evaluate import load_policy, run_episode
+
+    run = Path(__file__).resolve().parents[1] / "models" / "go1_ppo"
+    if not (run / "policy.zip").exists():
+        pytest.skip("released model not present")
+    env = Go1WalkEnv(EnvConfig(episode_seconds=3.0, domain_randomization=False))
+    stats = run_episode(env, load_policy(run), seed=0, command_vx=0.6)
+    assert not stats.fell
+    assert stats.distance_m > 0.8  # > ~0.27 m/s over 3 s

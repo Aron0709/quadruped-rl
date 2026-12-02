@@ -1,0 +1,12 @@
+{
+  "episodes": 20,
+  "mean_forward_speed_mps": 0.41816216926244687,
+  "std_forward_speed_mps": 0.0452301508635181,
+  "mean_command_mps": 0.7106505757506444,
+  "mean_abs_tracking_error_mps": 0.29386908012282964,
+  "fall_rate": 0.0,
+  "mean_distance_m": 8.365903421083068,
+  "mean_return": 25.46855793559671,
+  "mean_episode_seconds": 20.0,
+  "mean_mech_power_w": 82.37312462788445
+}

@@ -24,8 +24,8 @@ def main() -> None:
     for s in steps:
         m = evaluate(load_policy(run, str(s)), episodes)
         rows.append({"steps": s, **m})
-        print(f"{s:>9d}  v={m['mean_forward_speed_mps']:.3f}  err={m['mean_abs_tracking_error_mps']:.3f}"
-              f"  fall={m['fall_rate']:.2f}", flush=True)
+        v, err = m["mean_forward_speed_mps"], m["mean_abs_tracking_error_mps"]
+        print(f"{s:>9d}  v={v:.3f}  err={err:.3f}  fall={m['fall_rate']:.2f}", flush=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rows, indent=2))
 
