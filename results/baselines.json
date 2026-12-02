@@ -1,0 +1,26 @@
+{
+  "random": {
+    "episodes": 20,
+    "mean_forward_speed_mps": -0.029159982915542365,
+    "std_forward_speed_mps": 0.005727219282600249,
+    "mean_command_mps": 0.7106505757506444,
+    "mean_abs_tracking_error_mps": 0.7398105586661867,
+    "fall_rate": 0.0,
+    "mean_distance_m": -0.5820715468180291,
+    "mean_return": 2.4609806764643642,
+    "mean_episode_seconds": 20.0,
+    "mean_mech_power_w": 89.83574001856722
+  },
+  "stand_still": {
+    "episodes": 20,
+    "mean_forward_speed_mps": -0.003143607964686253,
+    "std_forward_speed_mps": 0.0003248736464090311,
+    "mean_command_mps": 0.7106505757506444,
+    "mean_abs_tracking_error_mps": 0.7137941837153305,
+    "fall_rate": 0.0,
+    "mean_distance_m": -0.06292540719478568,
+    "mean_return": 13.823761315838869,
+    "mean_episode_seconds": 20.0,
+    "mean_mech_power_w": 0.22178258847027504
+  }
+}

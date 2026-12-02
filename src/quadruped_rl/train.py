@@ -18,7 +18,7 @@ from pathlib import Path
 import gymnasium as gym
 import torch
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import SubprocVecEnv, VecEnv, VecNormalize
 
@@ -47,6 +47,17 @@ def make_env_fn(cfg: EnvConfig, rank: int, log_dir: Path, seed: int) -> Callable
     return _init
 
 
+class WallClockLimit(BaseCallback):
+    """Stop training gracefully (the final policy is still saved) after a time budget."""
+
+    def __init__(self, max_minutes: float) -> None:
+        super().__init__()
+        self.deadline = time.time() + 60.0 * max_minutes
+
+    def _on_step(self) -> bool:
+        return time.time() < self.deadline
+
+
 def build_vec_env(cfg: EnvConfig, n_envs: int, log_dir: Path, seed: int) -> VecEnv:
     fns = [make_env_fn(cfg, i, log_dir, seed) for i in range(n_envs)]
     return SubprocVecEnv(fns, start_method="fork")
@@ -62,6 +73,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--no-dr", action="store_true", help="disable domain randomization")
     p.add_argument("--threads", type=int, default=2)
     p.add_argument("--checkpoint-every", type=int, default=1_000_000, help="total env steps")
+    p.add_argument("--max-minutes", type=float, default=None, help="wall-clock budget")
     args = p.parse_args(argv)
 
     os.environ.setdefault("OMP_NUM_THREADS", str(args.threads))
@@ -105,15 +117,20 @@ def main(argv: list[str] | None = None) -> None:
         name_prefix="policy",
         save_vecnormalize=True,
     )
-    model.learn(total_timesteps=args.timesteps, callback=ckpt, progress_bar=False)
+    callbacks: list[BaseCallback] = [ckpt]
+    if args.max_minutes is not None:
+        callbacks.append(WallClockLimit(args.max_minutes))
+    model.learn(total_timesteps=args.timesteps, callback=CallbackList(callbacks),
+                progress_bar=False)
     elapsed = time.time() - t0
+    done_steps = int(model.num_timesteps)
     model.save(args.out / "policy.zip")
     venv.save(str(args.out / "vecnormalize.pkl"))
     (args.out / "train_time.json").write_text(
-        json.dumps({"seconds": elapsed, "timesteps": args.timesteps,
-                    "steps_per_second": args.timesteps / elapsed}, indent=2)
+        json.dumps({"seconds": elapsed, "timesteps": done_steps,
+                    "steps_per_second": done_steps / elapsed}, indent=2)
     )
-    print(f"done: {args.timesteps} steps in {elapsed / 60:.1f} min -> {args.out}")
+    print(f"done: {done_steps} steps in {elapsed / 60:.1f} min -> {args.out}")
     venv.close()
 
 

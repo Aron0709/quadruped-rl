@@ -127,3 +127,14 @@ def test_render_rgb() -> None:
         pytest.skip(f"rendering unavailable: {exc}")
     assert img is not None and img.shape == (64, 80, 3) and img.max() > 0
     env.close()
+
+
+def test_wall_clock_limit_stops_training() -> None:
+    from stable_baselines3 import PPO
+
+    from quadruped_rl.train import WallClockLimit
+
+    model = PPO("MlpPolicy", Go1WalkEnv(EnvConfig(episode_seconds=1.0)), n_steps=32,
+                batch_size=32, n_epochs=1, device="cpu")
+    model.learn(10_000, callback=WallClockLimit(max_minutes=0.0))
+    assert model.num_timesteps < 10_000

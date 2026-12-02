@@ -264,9 +264,9 @@ class Go1WalkEnv(gym.Env[ObsArray, ObsArray]):
         cam = mujoco.MjvCamera()
         cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
         cam.trackbodyid = self._trunk_id
-        cam.distance = 1.6
-        cam.azimuth = 135.0
-        cam.elevation = -20.0
+        cam.distance = 1.1
+        cam.azimuth = 125.0
+        cam.elevation = -15.0
         self._renderer.update_scene(self.data, camera=cam)
         return self._renderer.render()
 
