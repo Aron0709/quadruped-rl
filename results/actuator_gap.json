@@ -1,0 +1,45 @@
+{
+  "command_vx": 0.6,
+  "results": {
+    "flat": {
+      "ideal_pd": {
+        "episodes": 30,
+        "fall_rate": 0.0,
+        "mean_distance_m": 8.907639831108384,
+        "mean_speed_mps": 0.44538199155541924
+      },
+      "actuator_model": {
+        "episodes": 30,
+        "fall_rate": 0.0,
+        "mean_distance_m": 8.73953079178703,
+        "mean_speed_mps": 0.43697653958935156
+      },
+      "actuator_model_40ms_latency": {
+        "episodes": 30,
+        "fall_rate": 0.0,
+        "mean_distance_m": 8.62825427626397,
+        "mean_speed_mps": 0.43141271381319846
+      }
+    },
+    "curriculum_s0": {
+      "ideal_pd": {
+        "episodes": 30,
+        "fall_rate": 0.0,
+        "mean_distance_m": 6.824574688765333,
+        "mean_speed_mps": 0.34122873443826657
+      },
+      "actuator_model": {
+        "episodes": 30,
+        "fall_rate": 0.0,
+        "mean_distance_m": 6.0212177376419636,
+        "mean_speed_mps": 0.3010608868820982
+      },
+      "actuator_model_40ms_latency": {
+        "episodes": 30,
+        "fall_rate": 0.0,
+        "mean_distance_m": 7.1651420826177725,
+        "mean_speed_mps": 0.3582571041308886
+      }
+    }
+  }
+}

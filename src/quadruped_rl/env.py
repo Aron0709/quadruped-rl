@@ -89,7 +89,7 @@ class Go1WalkEnv(gym.Env[ObsArray, ObsArray]):
         self.render_mode = render_mode
         self._render_size = render_size
 
-        self.model = mujoco.MjModel.from_xml_path(scene_path())
+        self.model = self._load_model()
         # Speed: 4 ms physics step, and a default (pyramidal-friendly) impratio. The
         # Menagerie file sets impratio=100 which is accurate but ~2x slower.
         self.model.opt.timestep = self.cfg.sim_dt
@@ -116,6 +116,7 @@ class Go1WalkEnv(gym.Env[ObsArray, ObsArray]):
         self.observation_space = spaces.Box(-np.inf, np.inf, shape=(48,), dtype=np.float32)
 
         self._renderer: mujoco.Renderer | None = None
+        self.camera = (1.1, 125.0, -15.0)  # tracking camera: distance, azimuth, elevation
         self._prev_action = np.zeros(12)
         self._command = np.zeros(3)
         self._air_time = np.zeros(4)
@@ -125,6 +126,10 @@ class Go1WalkEnv(gym.Env[ObsArray, ObsArray]):
         self._sum_vx = 0.0
 
     # ------------------------------------------------------------------ helpers
+    def _load_model(self) -> mujoco.MjModel:
+        """Build the MjModel (overridden by the rough-terrain env to add a heightfield)."""
+        return mujoco.MjModel.from_xml_path(scene_path())
+
     def _base_state(self) -> tuple[FloatArray, FloatArray, FloatArray]:
         """Return (lin vel body, ang vel body, projected gravity body)."""
         rot = self.data.xmat[self._trunk_id].reshape(3, 3)  # body -> world
@@ -133,6 +138,15 @@ class Go1WalkEnv(gym.Env[ObsArray, ObsArray]):
         ang_body = self.data.qvel[3:6].copy()  # free-joint angular vel is in body frame
         gravity_body = rot.T @ np.array([0.0, 0.0, -1.0])
         return lin_body, ang_body, gravity_body
+
+    def _simulate(self, target: FloatArray) -> None:
+        """Advance physics by one control period with joint position targets ``target``."""
+        self.data.ctrl[:] = target
+        mujoco.mj_step(self.model, self.data, nstep=self.n_substeps)
+
+    def _base_height(self) -> float:
+        """Trunk height above the ground under the robot."""
+        return float(self.data.qpos[2])
 
     def _foot_contacts(self) -> NDArray[np.bool_]:
         contact = np.zeros(4, dtype=bool)
@@ -194,8 +208,7 @@ class Go1WalkEnv(gym.Env[ObsArray, ObsArray]):
         target = np.clip(
             DEFAULT_POSE + self.cfg.action_scale * action, self._ctrl_low, self._ctrl_high
         )
-        self.data.ctrl[:] = target
-        mujoco.mj_step(self.model, self.data, nstep=self.n_substeps)
+        self._simulate(target)
         self._step += 1
 
         terms = self._reward_terms(action)
@@ -204,7 +217,7 @@ class Go1WalkEnv(gym.Env[ObsArray, ObsArray]):
         reward = sum(w[k] * v for k, v in terms.items()) * dt
 
         lin, _, grav = self._base_state()
-        height = float(self.data.qpos[2])
+        height = self._base_height()
         fell = height < self.cfg.min_base_height or -grav[2] < self.cfg.min_upright
         if fell:
             reward += self.cfg.rewards.termination
@@ -264,9 +277,7 @@ class Go1WalkEnv(gym.Env[ObsArray, ObsArray]):
         cam = mujoco.MjvCamera()
         cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
         cam.trackbodyid = self._trunk_id
-        cam.distance = 1.1
-        cam.azimuth = 125.0
-        cam.elevation = -15.0
+        cam.distance, cam.azimuth, cam.elevation = self.camera
         self._renderer.update_scene(self.data, camera=cam)
         return self._renderer.render()
 

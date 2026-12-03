@@ -1,0 +1,177 @@
+{
+  "seeds": 50,
+  "command_vx": 0.6,
+  "policies": {
+    "flat_policy": {
+      "run": "models/go1_ppo",
+      "terrains": {
+        "flat": {
+          "terrain": "flat",
+          "difficulty": 0.0,
+          "episodes": 50,
+          "success_rate": 0.98,
+          "fall_rate": 0.0,
+          "falls_per_minute": 0.0,
+          "mean_distance_m": 8.375208043100526,
+          "std_distance_m": 1.1169124981337122
+        },
+        "slope_low": {
+          "terrain": "slope",
+          "difficulty": 0.25,
+          "slope_deg": 7.25,
+          "episodes": 50,
+          "success_rate": 0.04,
+          "fall_rate": 0.88,
+          "falls_per_minute": 3.429016755422782,
+          "mean_distance_m": 4.630351730151219,
+          "std_distance_m": 1.1966338402610597
+        },
+        "slope_mid": {
+          "terrain": "slope",
+          "difficulty": 0.5,
+          "slope_deg": 11.5,
+          "episodes": 50,
+          "success_rate": 0.0,
+          "fall_rate": 0.88,
+          "falls_per_minute": 4.503428746886834,
+          "mean_distance_m": 1.7296439080308639,
+          "std_distance_m": 0.7090668234716414
+        },
+        "slope_high": {
+          "terrain": "slope",
+          "difficulty": 1.0,
+          "slope_deg": 20.0,
+          "episodes": 50,
+          "success_rate": 0.0,
+          "fall_rate": 0.48,
+          "falls_per_minute": 1.860176716788095,
+          "mean_distance_m": 0.9770390888413664,
+          "std_distance_m": 0.09203218777076343
+        },
+        "stairs_low": {
+          "terrain": "stairs",
+          "difficulty": 0.25,
+          "step_height_m": 0.0525,
+          "episodes": 50,
+          "success_rate": 0.0,
+          "fall_rate": 0.94,
+          "falls_per_minute": 5.932096428120661,
+          "mean_distance_m": 0.8942292492374365,
+          "std_distance_m": 0.1621680246573315
+        },
+        "stairs_mid": {
+          "terrain": "stairs",
+          "difficulty": 0.5,
+          "step_height_m": 0.075,
+          "episodes": 50,
+          "success_rate": 0.0,
+          "fall_rate": 0.44,
+          "falls_per_minute": 1.806635278659805,
+          "mean_distance_m": 0.8234888928846696,
+          "std_distance_m": 0.15998158201242946
+        },
+        "stairs_high": {
+          "terrain": "stairs",
+          "difficulty": 1.0,
+          "step_height_m": 0.12,
+          "episodes": 50,
+          "success_rate": 0.0,
+          "fall_rate": 0.14,
+          "falls_per_minute": 0.4564225168441643,
+          "mean_distance_m": 0.7771437944163635,
+          "std_distance_m": 0.09115512218091405
+        },
+        "rough_mid": {
+          "terrain": "rough",
+          "difficulty": 0.5,
+          "amplitude_m": 0.04,
+          "episodes": 50,
+          "success_rate": 0.0,
+          "fall_rate": 0.7,
+          "falls_per_minute": 3.3592475285536034,
+          "mean_distance_m": 2.700808636374749,
+          "std_distance_m": 1.138910290152646
+        },
+        "rough_high": {
+          "terrain": "rough",
+          "difficulty": 1.0,
+          "amplitude_m": 0.07,
+          "episodes": 50,
+          "success_rate": 0.0,
+          "fall_rate": 0.74,
+          "falls_per_minute": 3.90281635666819,
+          "mean_distance_m": 1.3778853842780077,
+          "std_distance_m": 0.4236034994855625
+        }
+      },
+      "pushes": {
+        "0": {
+          "force_n": 0.0,
+          "impulse_ns": 0.0,
+          "episodes": 50,
+          "recovery_rate": 1.0
+        },
+        "25": {
+          "force_n": 25.0,
+          "impulse_ns": 5.0,
+          "episodes": 50,
+          "recovery_rate": 0.96
+        },
+        "50": {
+          "force_n": 50.0,
+          "impulse_ns": 10.0,
+          "episodes": 50,
+          "recovery_rate": 0.5
+        },
+        "75": {
+          "force_n": 75.0,
+          "impulse_ns": 15.0,
+          "episodes": 50,
+          "recovery_rate": 0.26
+        },
+        "100": {
+          "force_n": 100.0,
+          "impulse_ns": 20.0,
+          "episodes": 50,
+          "recovery_rate": 0.020000000000000018
+        },
+        "125": {
+          "force_n": 125.0,
+          "impulse_ns": 25.0,
+          "episodes": 50,
+          "recovery_rate": 0.0
+        },
+        "150": {
+          "force_n": 150.0,
+          "impulse_ns": 30.0,
+          "episodes": 50,
+          "recovery_rate": 0.0
+        },
+        "200": {
+          "force_n": 200.0,
+          "impulse_ns": 40.0,
+          "episodes": 50,
+          "recovery_rate": 0.0
+        }
+      },
+      "fall_recovery": {
+        "250": {
+          "force_n": 250.0,
+          "episodes": 50,
+          "falls": 50,
+          "getup_success_rate": 0.72,
+          "walking_again_rate": 0.72,
+          "mean_getup_seconds": 4.01111111111111
+        },
+        "400": {
+          "force_n": 400.0,
+          "episodes": 50,
+          "falls": 50,
+          "getup_success_rate": 0.8,
+          "walking_again_rate": 0.8,
+          "mean_getup_seconds": 3.8200000000000003
+        }
+      }
+    }
+  }
+}
