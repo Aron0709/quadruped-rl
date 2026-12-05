@@ -1,0 +1,44 @@
+{
+  "seeds": 20,
+  "command_vx": 0.6,
+  "policies": {
+    "perceptive": {
+      "run": "models/go1_perceptive",
+      "perceptive": true,
+      "flat_speed": {
+        "0.4": {
+          "command_vx": 0.4,
+          "episodes": 20,
+          "mean_vx": 0.4636517538776118,
+          "std_vx": 0.05663445154490634,
+          "abs_tracking_error": 0.071001556286904,
+          "falls": 0
+        },
+        "0.6": {
+          "command_vx": 0.6,
+          "episodes": 20,
+          "mean_vx": 0.5023736691779233,
+          "std_vx": 0.0836650529930564,
+          "abs_tracking_error": 0.10466437420920023,
+          "falls": 0
+        },
+        "0.8": {
+          "command_vx": 0.8,
+          "episodes": 20,
+          "mean_vx": 0.5479880653725034,
+          "std_vx": 0.09126529963151364,
+          "abs_tracking_error": 0.2520119346274965,
+          "falls": 0
+        },
+        "1": {
+          "command_vx": 1.0,
+          "episodes": 20,
+          "mean_vx": 0.6004609620124012,
+          "std_vx": 0.13873092460849692,
+          "abs_tracking_error": 0.39953903798759877,
+          "falls": 0
+        }
+      }
+    }
+  }
+}

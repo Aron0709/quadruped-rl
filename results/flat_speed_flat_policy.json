@@ -1,0 +1,44 @@
+{
+  "seeds": 20,
+  "command_vx": 0.6,
+  "policies": {
+    "flat_policy": {
+      "run": "models/go1_ppo",
+      "perceptive": false,
+      "flat_speed": {
+        "0.4": {
+          "command_vx": 0.4,
+          "episodes": 20,
+          "mean_vx": 0.36056389731016386,
+          "std_vx": 0.02138061895766474,
+          "abs_tracking_error": 0.039861818703615784,
+          "falls": 0
+        },
+        "0.6": {
+          "command_vx": 0.6,
+          "episodes": 20,
+          "mean_vx": 0.4789922208639716,
+          "std_vx": 0.03691189937218479,
+          "abs_tracking_error": 0.12100777913602852,
+          "falls": 0
+        },
+        "0.8": {
+          "command_vx": 0.8,
+          "episodes": 20,
+          "mean_vx": 0.5618098309657382,
+          "std_vx": 0.04438670489084813,
+          "abs_tracking_error": 0.23819016903426177,
+          "falls": 0
+        },
+        "1": {
+          "command_vx": 1.0,
+          "episodes": 20,
+          "mean_vx": 0.6026674966540647,
+          "std_vx": 0.059339750338442056,
+          "abs_tracking_error": 0.3973325033459353,
+          "falls": 1
+        }
+      }
+    }
+  }
+}

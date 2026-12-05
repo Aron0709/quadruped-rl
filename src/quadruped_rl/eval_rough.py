@@ -16,8 +16,15 @@ import numpy as np
 from numpy.typing import NDArray
 
 from quadruped_rl.evaluate import Policy, load_policy
+from quadruped_rl.perceptive import BLIND_OBS_DIM, Go1PerceptiveEnv, PerceptiveEnvConfig
 from quadruped_rl.recovery import recover
-from quadruped_rl.rough import Go1RoughEnv, PushConfig, RoughEnvConfig, terrain_params
+from quadruped_rl.rough import (
+    Go1RoughEnv,
+    PushConfig,
+    RoughEnvConfig,
+    TerrainConfig,
+    terrain_params,
+)
 
 # (name, terrain, difficulty in [0, 1]); parameters are recorded in the results.
 TERRAIN_SUITE: tuple[tuple[str, str, float], ...] = (
@@ -27,6 +34,7 @@ TERRAIN_SUITE: tuple[tuple[str, str, float], ...] = (
     ("slope_high", "slope", 1.0),
     ("stairs_low", "stairs", 0.25),
     ("stairs_mid", "stairs", 0.5),
+    ("stairs_10cm", "stairs", 7.0 / 9.0),
     ("stairs_high", "stairs", 1.0),
     ("rough_mid", "rough", 0.5),
     ("rough_high", "rough", 1.0),
@@ -35,31 +43,117 @@ PUSH_FORCES_N: tuple[float, ...] = (0.0, 25.0, 50.0, 75.0, 100.0, 125.0, 150.0, 
 RECOVERY_FORCES_N: tuple[float, ...] = (250.0, 400.0)
 
 
-def eval_config(episode_seconds: float = 20.0) -> RoughEnvConfig:
-    """Evaluation env: DR and actuator model on, no random pushes, no curriculum."""
-    return RoughEnvConfig(episode_seconds=episode_seconds, curriculum=False,
-                          push=PushConfig(enabled=False))
+SPEED_COMMANDS: tuple[float, ...] = (0.4, 0.6, 0.8, 1.0)
+STAIR_HEIGHTS_M: tuple[float, ...] = (0.05, 0.075, 0.10, 0.125)
+PARTS = ("terrains", "stairs", "speed", "pushes", "recovery")
+
+
+def stairs_difficulty(step_height_m: float, tc: TerrainConfig | None = None) -> float:
+    """Difficulty that gives this step height (may exceed 1 above the training range)."""
+    lo, hi = (tc or TerrainConfig()).step_height
+    return (step_height_m - lo) / (hi - lo)
+
+
+def stairs_eval(policy: Policy, seeds: int, heights: tuple[float, ...] = STAIR_HEIGHTS_M,
+                command_vx: float = 0.6, seed0: int = 50_000, perceptive: bool = False,
+                actuator_mode: str = "model") -> dict[str, dict[str, Any]]:
+    """Stairs (5 steps up, 1 m landing, 5 steps down) at fixed step heights.
+
+    ``climbed_rate``: the trunk reached the top landing (all 5 steps up), fall or not;
+    ``success_rate``: as in :func:`terrain_suite` (20 s, no fall, >= half the commanded
+    distance, which on stairs means up *and* down the whole flight)."""
+    cfg = eval_config(perceptive=perceptive, actuator_mode=actuator_mode)
+    env = make_env(cfg)
+    tc = cfg.terrain
+    goal = 0.5 * command_vx * cfg.episode_seconds
+    # trunk centre over the top landing (+0.1 m past the last riser)
+    top_x = tc.start_flat + tc.steps_per_flight * tc.step_tread + 0.1
+    out: dict[str, dict[str, Any]] = {}
+    for h in heights:
+        d = stairs_difficulty(h, tc)
+        eps = [run(env, policy, seed0 + i, {"terrain": "stairs", "difficulty": d,
+                                            "command_vx": command_vx}) for i in range(seeds)]
+        fell = np.array([e["fell"] for e in eps])
+        dist = np.array([e["distance_m"] for e in eps])
+        reach = np.array([e["max_distance_m"] for e in eps])
+        out[f"{100 * h:g}cm"] = {
+            "step_height_m": h, "difficulty": d, "episodes": seeds,
+            "climbed_rate": float(np.mean(reach >= top_x)),
+            "success_rate": float(np.mean((fell == 0) & (dist >= goal))),
+            "fall_rate": float(fell.mean()),
+            "mean_distance_m": float(dist.mean()),
+            "mean_max_distance_m": float(reach.mean()),
+            "climbed_seeds": [seed0 + i for i in range(seeds) if reach[i] >= top_x],
+        }
+        print(f"  stairs {100 * h:g} cm: {out[f'{100 * h:g}cm']}", flush=True)
+    env.close()
+    return out
+
+
+def merge_results(paths: list[Path]) -> dict[str, Any]:
+    """Merge partial result files (same seeds, different parts / terrains) policy by policy."""
+    out: dict[str, Any] = {}
+    for path in paths:
+        part = json.loads(path.read_text())
+        if not out:
+            out = {k: v for k, v in part.items() if k != "policies"} | {"policies": {}}
+        for label, res in part["policies"].items():
+            dst = out["policies"].setdefault(label, {})
+            for key, val in res.items():
+                if isinstance(val, dict) and isinstance(dst.get(key), dict):
+                    dst[key].update(val)
+                else:
+                    dst[key] = val
+    return out
+
+
+def eval_config(episode_seconds: float = 20.0, perceptive: bool = False,
+                actuator_mode: str = "model") -> RoughEnvConfig:
+    """Evaluation env: DR and actuator model on, no random pushes, no curriculum.
+
+    ``perceptive`` selects the height-scan env (same terrains, physics and seeds);
+    ``actuator_mode`` selects the motor model (see :class:`~quadruped_rl.rough.ActuatorConfig`)."""
+    cls = PerceptiveEnvConfig if perceptive else RoughEnvConfig
+    cfg = cls(episode_seconds=episode_seconds, curriculum=False, push=PushConfig(enabled=False))
+    cfg.actuator.mode = actuator_mode
+    return cfg
+
+
+def make_env(cfg: RoughEnvConfig, **kwargs: Any) -> Go1RoughEnv:
+    if isinstance(cfg, PerceptiveEnvConfig):
+        return Go1PerceptiveEnv(cfg, **kwargs)
+    return Go1RoughEnv(cfg, **kwargs)
+
+
+def is_perceptive(run: Path) -> bool:
+    """A run is perceptive if its observation normalizer is wider than the blind 48-d obs."""
+    import pickle
+
+    with open(run / "vecnormalize.pkl", "rb") as f:
+        return int(pickle.load(f).obs_rms.mean.shape[0]) > BLIND_OBS_DIM
 
 
 def run(env: Go1RoughEnv, policy: Policy, seed: int, options: dict[str, Any]) -> dict[str, float]:
     obs, _ = env.reset(seed=seed, options=options)
     x0 = float(env.data.qpos[0])
-    steps, fell = 0, False
+    steps, fell, max_x = 0, False, x0
     while True:
         obs, _, term, trunc, _ = env.step(policy(obs))
         steps += 1
+        max_x = max(max_x, float(env.data.qpos[0]))
         if term or trunc:
             fell = bool(term)
             break
     return {"fell": float(fell), "distance_m": float(env.data.qpos[0]) - x0,
-            "seconds": steps * env.cfg.control_dt}
+            "max_distance_m": max_x - x0, "seconds": steps * env.cfg.control_dt}
 
 
 def terrain_suite(policy: Policy, seeds: int, command_vx: float = 0.6,
                   suite: tuple[tuple[str, str, float], ...] = TERRAIN_SUITE,
-                  seed0: int = 10_000) -> dict[str, dict[str, Any]]:
-    cfg = eval_config()
-    env = Go1RoughEnv(cfg)
+                  seed0: int = 10_000, perceptive: bool = False,
+                  actuator_mode: str = "model") -> dict[str, dict[str, Any]]:
+    cfg = eval_config(perceptive=perceptive, actuator_mode=actuator_mode)
+    env = make_env(cfg)
     goal = 0.5 * command_vx * cfg.episode_seconds
     out: dict[str, dict[str, Any]] = {}
     for name, kind, d in suite:
@@ -84,9 +178,9 @@ def terrain_suite(policy: Policy, seeds: int, command_vx: float = 0.6,
 
 def push_sweep(policy: Policy, seeds: int, forces: tuple[float, ...] = PUSH_FORCES_N,
                command_vx: float = 0.6, push_time: float = 3.0,
-               seed0: int = 20_000) -> dict[str, dict[str, float]]:
+               seed0: int = 20_000, perceptive: bool = False) -> dict[str, dict[str, float]]:
     """Lateral push (0.2 s) at t = 3 s on flat ground; recovered = no fall within 8 s."""
-    env = Go1RoughEnv(eval_config(episode_seconds=8.0))
+    env = make_env(eval_config(episode_seconds=8.0, perceptive=perceptive))
     out: dict[str, dict[str, float]] = {}
     for f in forces:
         eps = []
@@ -102,10 +196,11 @@ def push_sweep(policy: Policy, seeds: int, forces: tuple[float, ...] = PUSH_FORC
 
 
 def fall_recovery_eval(policy: Policy, seeds: int, forces: tuple[float, ...] = RECOVERY_FORCES_N,
-                       seed0: int = 30_000) -> dict[str, dict[str, float]]:
+                       seed0: int = 30_000, perceptive: bool = False,
+                       ) -> dict[str, dict[str, float]]:
     """Strong lateral push at t = 3 s; on a fall the scripted get-up takes over, then the walking
     policy resumes. 'walking_again' = upright after the get-up and no new fall for 4 s."""
-    env = Go1RoughEnv(eval_config(episode_seconds=30.0))
+    env = make_env(eval_config(episode_seconds=30.0, perceptive=perceptive))
     out: dict[str, dict[str, float]] = {}
     for f in forces:
         n_fell = n_up = n_walk = 0
@@ -147,32 +242,88 @@ def fall_recovery_eval(policy: Policy, seeds: int, forces: tuple[float, ...] = R
     return out
 
 
+def speed_sweep(policy: Policy, seeds: int, commands: tuple[float, ...] = SPEED_COMMANDS,
+                seconds: float = 10.0, seed0: int = 40_000,
+                perceptive: bool = False) -> dict[str, dict[str, float]]:
+    """Flat ground: mean forward speed over the last 8 s for several commanded speeds."""
+    env = make_env(eval_config(episode_seconds=seconds, perceptive=perceptive))
+    out: dict[str, dict[str, float]] = {}
+    for c in commands:
+        speeds, falls = [], 0
+        for i in range(seeds):
+            obs, _ = env.reset(seed=seed0 + i, options={"terrain": "flat", "command_vx": c})
+            vx: list[float] = []
+            for k in range(env.max_steps):
+                obs, _, term, trunc, info = env.step(policy(obs))
+                if k >= 100:
+                    vx.append(float(info["forward_velocity"]))
+                if term or trunc:
+                    falls += int(term)
+                    break
+            speeds.append(float(np.mean(vx)) if vx else 0.0)
+        sp = np.array(speeds)
+        out[f"{c:g}"] = {"command_vx": c, "episodes": seeds, "mean_vx": float(sp.mean()),
+                         "std_vx": float(sp.std()), "abs_tracking_error": float(
+                             np.mean(np.abs(sp - c))), "falls": falls}
+    env.close()
+    return out
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--policy", action="append", required=True, help="label=run_dir")
     p.add_argument("--seeds", type=int, default=50)
     p.add_argument("--out", type=Path, default=Path("results/rough_eval.json"))
     p.add_argument("--gif", type=Path, default=None, help="render the comparison GIF only")
+    p.add_argument("--stairs-gif", action="store_true",
+                   help="with --gif: blind-vs-perceptive stair scenes instead of the mixed ones")
+    p.add_argument("--gif-seed", type=int, default=10_002, help="episode seed of the GIF scenes")
+    p.add_argument("--only", nargs="*", default=None,
+                   help="terrain-suite entries to run (default: all)")
+    p.add_argument("--parts", nargs="*", default=list(PARTS), choices=PARTS,
+                   help="which evaluations to run (split them over processes, then --merge)")
+    p.add_argument("--actuator", default="model", choices=("model", "nonideal", "net"),
+                   help="motor model for the terrain and stairs evaluations")
+    p.add_argument("--merge", nargs="*", type=Path, default=None,
+                   help="merge these partial result files into --out and exit")
     args = p.parse_args(argv)
 
+    if args.merge is not None:
+        args.out.write_text(json.dumps(merge_results(args.merge), indent=2))
+        return
     if args.gif is not None:
-        pols = {}
+        pols, perc_map = {}, {}
         for pair in args.policy:
             label, path = pair.split("=", 1)
             pols[label] = load_policy(Path(path))
-        print(json.dumps(render_comparison(pols, args.gif), indent=2))
+            perc_map[label] = is_perceptive(Path(path))
+        scenes = STAIR_GIF_SCENES if args.stairs_gif else GIF_SCENES
+        print(json.dumps(render_comparison(pols, args.gif, perceptive=perc_map, scenes=scenes,
+                                           seed=args.gif_seed),
+                         indent=2))
         return
 
     results: dict[str, Any] = {"seeds": args.seeds, "command_vx": 0.6, "policies": {}}
     for pair in args.policy:
         label, path = pair.split("=", 1)
         pol = load_policy(Path(path))
-        results["policies"][label] = {
-            "run": path,
-            "terrains": terrain_suite(pol, args.seeds),
-            "pushes": push_sweep(pol, args.seeds),
-            "fall_recovery": fall_recovery_eval(pol, args.seeds),
-        }
+        perc = is_perceptive(Path(path))
+        suite = TERRAIN_SUITE if args.only is None else tuple(
+            t for t in TERRAIN_SUITE if t[0] in args.only)
+        res: dict[str, Any] = {"run": path, "perceptive": perc}
+        if "terrains" in args.parts and suite:
+            res["terrains"] = terrain_suite(pol, args.seeds, suite=suite, perceptive=perc,
+                                           actuator_mode=args.actuator)
+        if "stairs" in args.parts:
+            res["stairs"] = stairs_eval(pol, args.seeds, perceptive=perc,
+                                        actuator_mode=args.actuator)
+        if "speed" in args.parts:
+            res["flat_speed"] = speed_sweep(pol, 20, perceptive=perc)
+        if "pushes" in args.parts:
+            res["pushes"] = push_sweep(pol, args.seeds, perceptive=perc)
+        if "recovery" in args.parts:
+            res["fall_recovery"] = fall_recovery_eval(pol, args.seeds, perceptive=perc)
+        results["policies"][label] = res
         print(label, json.dumps(results["policies"][label], indent=1), flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(results, indent=2))
@@ -185,6 +336,9 @@ GIF_SCENES: tuple[tuple[str, dict[str, Any], float], ...] = (
     ("4 cm rough", {"terrain": "rough", "difficulty": 0.5}, 8.0),
     ("5 cm stairs", {"terrain": "stairs", "difficulty": 0.25}, 10.0),
     ("lateral push 75 N", {"terrain": "flat", "pushes": [(2.0, 0.0, 75.0)]}, 5.0),
+)
+STAIR_GIF_SCENES: tuple[tuple[str, dict[str, Any], float], ...] = (
+    ("7.5 cm stairs", {"terrain": "stairs", "difficulty": 0.5}, 12.0),
 )
 
 
@@ -199,13 +353,13 @@ def _label(img: NDArray[np.uint8], text: str, color: tuple[int, int, int]) -> ND
 
 
 def render_scene(policy: Policy, options: dict[str, Any], seconds: float, title: str,
-                 size: tuple[int, int], frame_every: int, seed: int,
+                 size: tuple[int, int], frame_every: int, seed: int, perceptive: bool = False,
                  ) -> tuple[list[NDArray[np.uint8]], bool]:
     """Frames of one policy in one scene. After a fall the sim keeps running for 1 s, then the
     last frame is frozen and marked FELL."""
     # Same randomized physics + actuator model as the evaluation (eval_config).
-    cfg = RoughEnvConfig(episode_seconds=seconds, curriculum=False, push=PushConfig(enabled=False))
-    env = Go1RoughEnv(cfg, render_mode="rgb_array", render_size=size)
+    cfg = eval_config(episode_seconds=seconds, perceptive=perceptive)
+    env = make_env(cfg, render_mode="rgb_array", render_size=size)
     env.camera = (1.7, 115.0, -12.0)
     obs, _ = env.reset(seed=seed, options={"command_vx": 0.6, **options})
     frames: list[NDArray[np.uint8]] = []
@@ -240,18 +394,23 @@ def _push_arrow(img: NDArray[np.uint8]) -> NDArray[np.uint8]:
 
 
 def render_comparison(policies: dict[str, Policy], out: Path, size: tuple[int, int] = (180, 240),
-                      fps: int = 10, seed: int = 10_002) -> dict[str, dict[str, bool]]:
-    """Side-by-side GIF (one column per policy) of the GIF_SCENES, one after the other."""
+                      fps: int = 10, seed: int = 10_002,
+                      perceptive: dict[str, bool] | None = None,
+                      scenes: tuple[tuple[str, dict[str, Any], float], ...] = GIF_SCENES,
+                      ) -> dict[str, dict[str, bool]]:
+    """Side-by-side GIF (one column per policy) of the scenes, one after the other."""
+    perceptive = perceptive or {}
     import imageio.v2 as imageio
 
     every = 50 // fps
     all_frames: list[NDArray[np.uint8]] = []
     outcome: dict[str, dict[str, bool]] = {}
-    for scene, opts, secs in GIF_SCENES:
+    for scene, opts, secs in scenes:
         cols = []
         outcome[scene] = {}
         for label, pol in policies.items():
-            frames, fell = render_scene(pol, opts, secs, f"{label} | {scene}", size, every, seed)
+            frames, fell = render_scene(pol, opts, secs, f"{label} | {scene}", size, every, seed,
+                                        perceptive=perceptive.get(label, False))
             cols.append(frames)
             outcome[scene][label] = fell
         sep = np.full((size[0], 4, 3), 255, dtype=np.uint8)

@@ -1,0 +1,52 @@
+{
+  "seeds": 20,
+  "command_vx": 0.6,
+  "policies": {
+    "r3_1.5M": {
+      "run": "models/go1_perceptive",
+      "perceptive": true,
+      "stairs": {
+        "5cm": {
+          "step_height_m": 0.05,
+          "difficulty": 0.22222222222222227,
+          "episodes": 20,
+          "climbed_rate": 1.0,
+          "success_rate": 0.75,
+          "fall_rate": 0.1,
+          "mean_distance_m": 7.813224194822277,
+          "mean_max_distance_m": 7.8911915472814815
+        },
+        "7.5cm": {
+          "step_height_m": 0.075,
+          "difficulty": 0.5,
+          "episodes": 20,
+          "climbed_rate": 0.6,
+          "success_rate": 0.2,
+          "fall_rate": 0.3,
+          "mean_distance_m": 3.576871418265996,
+          "mean_max_distance_m": 3.601295067907146
+        },
+        "10cm": {
+          "step_height_m": 0.1,
+          "difficulty": 0.7777777777777779,
+          "episodes": 20,
+          "climbed_rate": 0.0,
+          "success_rate": 0.0,
+          "fall_rate": 0.15,
+          "mean_distance_m": 1.0697099036608626,
+          "mean_max_distance_m": 1.1004907849631993
+        },
+        "12.5cm": {
+          "step_height_m": 0.125,
+          "difficulty": 1.0555555555555556,
+          "episodes": 20,
+          "climbed_rate": 0.0,
+          "success_rate": 0.0,
+          "fall_rate": 0.4,
+          "mean_distance_m": 0.9478368698721809,
+          "mean_max_distance_m": 0.9766558416768534
+        }
+      }
+    }
+  }
+}

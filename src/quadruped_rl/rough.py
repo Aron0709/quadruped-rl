@@ -62,6 +62,11 @@ class ActuatorConfig:
     strength: tuple[float, float] = (0.85, 1.15)  # per-joint motor strength scale (DR)
     knee_speed: float = 15.0  # rad/s: torque limit starts to drop above this joint speed
     max_speed: float = 30.0  # rad/s: no motoring torque left at this speed
+    # "model": the first-order model above (training); "nonideal": the harsher motor model of
+    # quadruped_rl.actuator_net (fixed latency, friction, soft saturation); "net": the MLP
+    # actuator network fitted to "nonideal" data, loaded from net_path.
+    mode: str = "model"
+    net_path: str = "models/actuator_net.npz"
 
 
 @dataclass
@@ -73,12 +78,15 @@ class RoughEnvConfig(EnvConfig):
     n_levels: int = 10
     terrain_probs: tuple[float, float, float, float] = (0.1, 0.3, 0.35, 0.25)
     promote_fraction: float = 0.5  # success: no fall and distance >= this * cmd * T
+    start_level: int = 0  # initial curriculum level of every terrain (fine-tuning runs)
     min_base_height: float = 0.15  # relative to the local ground (flat env: 0.18 above z = 0)
 
 
 def terrain_params(kind: str, difficulty: float, tc: TerrainConfig) -> dict[str, float]:
-    """Human-readable parameters of a terrain at a given difficulty in [0, 1]."""
-    d = float(np.clip(difficulty, 0.0, 1.0))
+    """Human-readable parameters of a terrain at a given difficulty.
+
+    The curriculum uses [0, 1]; evaluation may extrapolate up to 2 (e.g. 12.5 cm stairs)."""
+    d = float(np.clip(difficulty, 0.0, 2.0))
 
     def lerp(r: tuple[float, float]) -> float:
         return r[0] + d * (r[1] - r[0])
@@ -187,7 +195,7 @@ class Go1RoughEnv(Go1WalkEnv):
             self.model.actuator_biasprm[:, :3] = 0.0
             self.model.actuator_ctrlrange[:, 0] = -self._tau_max
             self.model.actuator_ctrlrange[:, 1] = self._tau_max
-        self.levels = {k: 0 for k in TERRAINS}
+        self.levels = {k: cfg.start_level for k in TERRAINS}
         self.push_level = 0
         self._kind = "flat"
         self._difficulty = 0.0
@@ -203,6 +211,18 @@ class Go1RoughEnv(Go1WalkEnv):
         self._prev_target = self._default_target()
         self._x0 = 0.0
         self.n_pushes = 0
+        # Optional (features, torques) lists filled at every physics step (actuator-net data).
+        self.record_actuator: tuple[list[FloatArray], list[FloatArray]] | None = None
+        self._motor: Any = None
+        self._net: Any = None
+        self._hist: Any = None
+        if cfg.actuator.enabled and cfg.actuator.mode != "model":
+            from quadruped_rl.actuator_net import ActuatorNet, History, NonIdealActuator
+
+            self._hist = History()
+            self._motor = NonIdealActuator(cfg.kp, cfg.kd, self._tau_max, self._sim_dt)
+            if cfg.actuator.mode == "net":
+                self._net = ActuatorNet.load(cfg.actuator.net_path)
 
     # ----------------------------------------------------------------- model
     def _load_model(self) -> mujoco.MjModel:
@@ -273,8 +293,7 @@ class Go1RoughEnv(Go1WalkEnv):
             kind = str(self.np_random.choice(TERRAINS, p=probs / probs.sum()))
         difficulty = opts.get("difficulty")
         if difficulty is None:
-            lvl = self.levels[kind] if self.cfg.curriculum else self.cfg.n_levels - 1
-            difficulty = lvl / max(1, self.cfg.n_levels - 1)
+            difficulty = self._sample_difficulty(kind)
         self.set_terrain(kind, float(difficulty))
 
         obs, info = super().reset(seed=None, options=opts)
@@ -285,6 +304,9 @@ class Go1RoughEnv(Go1WalkEnv):
         self._tau = np.zeros(12)
         self._prev_target = self._default_target()
         self.data.xfrc_applied[:] = 0.0
+        if self._hist is not None:
+            self._hist.reset()
+            self._motor.reset(self._prev_target)
 
         pc = self.cfg.push
         self._pushes = [tuple(p) for p in opts.get("pushes", [])]  # type: ignore[misc]
@@ -301,6 +323,11 @@ class Go1RoughEnv(Go1WalkEnv):
         info.update(terrain=kind, difficulty=float(difficulty), **terrain_params(
             kind, float(difficulty), self.cfg.terrain))
         return self._obs(), info
+
+    def _sample_difficulty(self, kind: str) -> float:
+        """Difficulty of a training episode: the terrain's curriculum level (or the hardest)."""
+        lvl = self.levels[kind] if self.cfg.curriculum else self.cfg.n_levels - 1
+        return lvl / max(1, self.cfg.n_levels - 1)
 
     # ---------------------------------------------------------------- physics
     def _time(self) -> float:
@@ -333,12 +360,31 @@ class Go1RoughEnv(Go1WalkEnv):
         kp, kd = self.cfg.kp, self.cfg.kd
         alpha = self._sim_dt / (ac.lag_tau_s + self._sim_dt)
         tau_max = self._tau_max * self._strength
+        if ac.mode != "model":
+            self._simulate_motor(target, tau_max)
+            return
         for i in range(self.n_substeps):
             tgt = self._prev_target if i < self._latency_steps else target
             q, qd = self.data.qpos[7:], self.data.qvel[6:]
             tau_cmd = self._strength * (kp * (tgt - q) - kd * qd)
             self._tau += alpha * (tau_cmd - self._tau)
             self.data.ctrl[:] = torque_speed_limit(self._tau, qd, tau_max, ac)
+            mujoco.mj_step(self.model, self.data)
+        self._prev_target = target.copy()
+
+    def _simulate_motor(self, target: FloatArray, tau_max: FloatArray) -> None:
+        """Physics steps with the non-ideal motor model or the learned actuator network."""
+        for _ in range(self.n_substeps):
+            q, qd = self.data.qpos[7:].copy(), self.data.qvel[6:].copy()
+            feats = self._hist.push(target - q, qd)
+            if self._net is not None:
+                tau = self._net(feats)
+            else:
+                tau = self._motor(target, q, qd)
+                if self.record_actuator is not None:
+                    self.record_actuator[0].append(feats)
+                    self.record_actuator[1].append(tau.copy())
+            self.data.ctrl[:] = np.clip(self._strength * tau, -tau_max, tau_max)
             mujoco.mj_step(self.model, self.data)
         self._prev_target = target.copy()
 

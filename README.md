@@ -3,6 +3,8 @@
 **A Unitree Go1 quadruped that teaches itself to walk with reinforcement learning (PPO) in MuJoCo, trained from scratch on a laptop CPU in about half an hour.**
 It was then fine-tuned, still blind, for **slopes, rough ground, stairs and pushes**, with a terrain curriculum, an actuator
 model and a scripted get-up ([jump to the rough-terrain section](#edge-case-blind-locomotion-on-rough-terrain-pushes-and-falls)).
+Round 2 adds a **height scan** (7.5 cm stairs: 0 % → 60–70 % climbed; 10 cm still unsolved), a **learned
+actuator network** and a live viewer ([jump to round 2](#round-2-a-height-scan-for-stairs-a-learned-actuator-net-a-live-viewer)).
 
 ![Go1 walking with the trained PPO policy](media/go1_walk.gif)
 
@@ -308,13 +310,174 @@ python scripts/tune_getup.py --trials 200 --falls 12
 ```
 
 
+## Round 2: a height scan for stairs, a learned actuator net, a live viewer
+
+![Blind round-1 policy vs perceptive round-2 policy on 7.5 cm stairs](media/go1_stairs_compare.gif)
+
+*Left: the blind curriculum policy s0 stops in front of 7.5 cm steps. Right: the perceptive policy
+climbs them. One episode (seed 50000, 12 s), picked as one where the perceptive policy climbs. Over
+20 seeds it climbs in 60 % of episodes, see the table below.*
+
+### Perceptive policy
+
+[`Go1PerceptiveEnv`](src/quadruped_rl/perceptive.py) appends a **13 × 7 height scan** (0.4 m behind
+to 0.8 m ahead of the trunk, ±0.3 m sideways, 10 cm spacing, rotated with the heading, ±2 cm noise per point
+plus ±2 cm bias per episode) to the 48-d blind observation, so 139 inputs in total. The blind policy s1 is
+expanded into a perceptive one: the scan inputs get zero weights, so at the start it acts exactly like
+the blind policy (unit-tested). Then it is fine-tuned on a stair-heavy curriculum. The other changes:
+a linear forward-progress reward, a swing-foot clearance reward, action scale 0.45 instead of 0.3, and
+terrain levels that also go *down* when the robot covers less than 25 % of the goal distance, so stopping
+in front of the stairs no longer keeps a level.
+
+Training lineage (all fine-tunes, each from the previous one):
+
+| run | steps | change |
+|---|---|---|
+| s2 | 1.0 M | expanded from blind s1, pushes up to 120 N |
+| s2b | 2.0 M | pushes capped at 80 N (the push level was holding the terrain levels down) |
+| s2c | 3.4 M | + feet-clearance reward |
+| r2 | 2.0 M | + **leg-collision penalty**, 65 % stairs, start at level 3 |
+| r3 (released, `models/go1_perceptive`) | 1.5 M | + 35 % of stair episodes at 6.6–10.2 cm off-curriculum, stair pushes × 0.25 |
+
+**Stairs at fixed step heights** (5 steps up, 1 m landing, 5 steps down, 0.6 m/s command, same
+seeds 50000+ for every policy). *Climbed* = the trunk reached the top landing; *success* = 20 s
+without a fall and ≥ 6 m, which means up *and* down the whole flight. Sources:
+[`results/stairs_eval_s2c.json`](results/stairs_eval_s2c.json) (30 seeds),
+[`results/stairs_eval_perceptive.json`](results/stairs_eval_perceptive.json) (20 seeds),
+[`results/stairs_eval_r2_2M_r3_1M.json`](results/stairs_eval_r2_2M_r3_1M.json) (20 seeds).
+
+| step height | blind s0 (round 1) climbed · success · falls | perceptive s2c | perceptive r2 @ 2 M | **perceptive r3 @ 1.5 M (released)** |
+|---|---|---|---|---|
+| 5 cm | 97 % · 13 % · 3 % | 87 % · 57 % · 17 % | 80 % · 45 % · 45 % | **100 % · 75 % · 10 %** |
+| 7.5 cm | **0 %** · 0 % · 0 % (stops at 0.9 m) | 70 % · 30 % · 20 % | 40 % · 10 % · 60 % | **60 % · 20 % · 30 %** |
+| 10 cm | 0 % · 0 % · 0 % | 0 % · 0 % · 13 % | 0 % · 0 % · 100 % | 0 % · 0 % · 15 % |
+| 12.5 cm | 0 % · 0 % · 0 % | 0 % · 0 % · 33 % | 0 % · 0 % · 95 % | 0 % · 0 % · 40 % |
+
+**Flat-ground speed** (20 episodes per command, mean forward speed over the last 8 s of 10 s):
+[`results/flat_speed_flat_policy.json`](results/flat_speed_flat_policy.json),
+[`results/blind_eval_stairs10_speed.json`](results/blind_eval_stairs10_speed.json),
+[`results/flat_speed_perceptive.json`](results/flat_speed_perceptive.json).
+
+| command | flat policy (round 0) | blind curriculum s0 (round 1) | **perceptive r3 (round 2)** |
+|---|---|---|---|
+| 0.4 m/s | 0.36 m/s | 0.31 m/s | **0.46 m/s** |
+| 0.6 m/s | 0.48 m/s | 0.43 m/s | **0.50 m/s** |
+| 0.8 m/s | 0.56 m/s | 0.53 m/s | **0.55 m/s** |
+| 1.0 m/s | 0.60 m/s (1 fall) | 0.55 m/s | **0.60 m/s** |
+
+### Reading the round-2 results honestly
+
+- **7.5 cm stairs: from 0 % to 60–70 % climbed.** The blind policy never gets past the first 7.5 cm
+  step in 30 tries. The perceptive policies climb the full flight in 60 % (r3, 20 seeds) to 70 % (s2c,
+  30 seeds) of episodes. Only 20–30 % also get *down* again and finish the 20 s, and 20–30 % fall.
+  So 7.5 cm is **partly** solved, not reliably.
+- **10 cm and 12.5 cm stairs are still not solved:** 0 % climbed for every policy.
+- **My round-2 changes did not measurably beat s2c at 7.5 cm.** r3 is better on 5 cm stairs (75 % vs
+  57 % success, 10 % vs 17 % falls), but at 7.5 cm the 60 % vs 70 % difference is within the noise of 20–30
+  episodes. Most of the 7.5 cm gain comes from the height scan plus the s2–s2c fine-tune.
+- **Compute was the limit.** r3 was stopped after 1.5 M of the planned steps when the machine was needed
+  for another project, and while it ran it shared the 8 cores with other jobs (≈ 400–1,000 steps/s).
+- **"Slower on flat" is fixed relative to round 1, but under-tracking remains.** The perceptive policy
+  is 0.02–0.15 m/s faster than the blind curriculum policy at every command and matches the flat-only
+  policy (0.46 / 0.50 / 0.55 / 0.60 vs 0.36 / 0.48 / 0.56 / 0.60 m/s), with no falls in 80 episodes. All three
+  policies still saturate around 0.6 m/s when asked for 0.8–1.0 m/s.
+
+### What failed and how I fixed it (round 2)
+
+1. **The perceptive policy still stopped at the stairs.** At 7.5 cm the s2b policy (2 M steps) reached
+   1.09 m on average (the first riser is at 1.0 m) with 0 % success, like the blind one
+   ([`results/perceptive_s2b_2M_eval.json`](results/perceptive_s2b_2M_eval.json), 50 seeds). Two fixes made "go" cheaper than "stop":
+   a forward-progress reward that is linear in speed, and demoting the terrain level when the robot
+   covers < 25 % of the goal. With the feet-clearance reward (s2c), 7.5 cm went from 0 % to 70 % climbed.
+2. **Knees dragging on the step edges.** Logging contacts on 6.5–7.5 cm stairs showed the rear **thigh
+   and knee capsules touching the ground**, and the robot got stuck with its front feet on step 3 and its
+   rear feet on step 1. Even on flat ground every policy (including the round-1 flat one) walks so
+   crouched that the rear knees touch the ground about once per control step. I added a collision
+   penalty (−1 per thigh/knee contact, like `legged_gym`). My first version also counted the lower calf
+   capsule, which ends right at the foot sphere and touches in a normal stance, so standing was
+   penalised. I caught that with a unit test (2 "collisions" at the reset pose) and excluded that capsule.
+3. **The collision penalty first made things worse.** r2 knocked the stair level down from ≈ 6 cm to
+   ≈ 4 cm with 25–30 % falls on stairs. Instead of stopping at 7.5 cm the policy now *tried* and fell
+   (r2 @ 2 M: 60 % falls at 7.5 cm, 100 % at 10 cm). The curriculum then kept it on easy steps.
+   In r3 I let 35 % of stair episodes use 6.6–10.2 cm steps regardless of the level (they don't change
+   the level) and cut stair pushes to 25 %. Falls at 7.5 cm went back down to 30 % and 5 cm improved, but
+   1.5 M steps were not enough for 10 cm.
+4. **A 12.5 cm step was not reachable in evaluation** because `terrain_params` clipped difficulty to 1
+   (12 cm). Evaluation can now extrapolate up to difficulty 2.
+
+### Learned actuator network
+
+There are no real Go1 motor logs here, so I followed the *recipe* of Hwangbo et al. (2019) against a
+stand-in "real" motor: [`NonIdealActuator`](src/quadruped_rl/actuator_net.py) is the training-time
+actuator model plus a fixed 12 ms command latency, Coulomb + viscous joint friction and a soft
+(tanh) torque saturation. I logged 40,000 control steps (2.4 M per-joint samples at 250 Hz) of the blind
+curriculum policy s1 with action noise on random terrains, and fitted a 2 × 32 softsign MLP that maps
+the last 6 position errors and joint velocities (24 ms of history) of one joint to its torque.
+The net is evaluated in NumPy inside the simulator (`ActuatorConfig.mode = "net"`).
+
+**Fit** ([`results/actuator_net_fit.json`](results/actuator_net_fit.json), 240,000 held-out samples):
+torque RMSE **0.39 N·m**, R² = **0.996** (torque std 6.1 N·m). The ideal PD law that the
+policies were trained with has an RMSE of 4.06 N·m against the same data. So the "real" motor is far
+from the training model, and the net captures it about 10× better.
+
+**Does it change sim-to-sim transfer?** 30 episodes per cell, 0.6 m/s command, success / mean distance
+(falls in brackets). The "non-ideal" columns are the stand-in for the real robot.
+Sources: [`results/actuator_net_eval_blind.json`](results/actuator_net_eval_blind.json),
+[`results/actuator_net_eval_netft.json`](results/actuator_net_eval_netft.json).
+
+| terrain | s1, train model | s1, non-ideal | s1, net | **s1 + net fine-tune**, train model | **s1 + net fine-tune, non-ideal** | s1 + net fine-tune, net |
+|---|---|---|---|---|---|---|
+| flat | 83 % · 7.4 m | 30 % · 4.4 m | 27 % · 4.5 m | 100 % · 9.0 m | **77 % · 7.1 m** | 80 % · 7.1 m |
+| slope 11.5° | 90 % · 7.0 m (3 %) | 17 % · 4.7 m (10 %) | 10 % · 4.5 m (10 %) | 60 % · 5.9 m (33 %) | **37 % · 5.0 m (40 %)** | 30 % · 4.8 m (33 %) |
+| stairs 5.25 cm | 17 % · 3.7 m (33 %) | 0 % · 1.7 m (17 %) | 0 % · 1.5 m (10 %) | 40 % · 5.6 m (10 %) | **17 % · 4.3 m (7 %)** | 10 % · 4.0 m (7 %) |
+| stairs 7.5 cm | 0 % · 1.1 m | 0 % · 1.1 m | 0 % · 1.0 m | 0 % · 1.1 m (33 %) | 0 % · 1.1 m (17 %) | 0 % · 1.1 m (7 %) |
+| rough 4 cm | 20 % · 4.2 m | 0 % · 2.8 m | 0 % · 2.6 m | 57 % · 5.9 m | **23 % · 5.1 m** | 27 % · 4.9 m |
+
+- **Evaluating with the net predicts the transfer gap.** The policy trained on the simple model loses
+  most of its performance on the non-ideal motor (flat success 83 % → 30 %), and the net reproduces
+  that drop within a few points on every terrain (27 %, 10 %, 0 %, 0 %). The old first-order model
+  ([`results/actuator_gap.json`](results/actuator_gap.json)) had hidden this gap completely.
+- **Training with the net closes much of it.** Fine-tuning s1 for 2.2 M steps (55 min, 3 envs) with
+  the net in the loop raises success *on the non-ideal motor* from 30 → 77 % on flat ground,
+  17 → 37 % on the slope, 0 → 17 % on 5 cm stairs and 0 → 23 % on rough ground.
+- **Caveats.** (1) There is no control run: the fine-tune also got 2.2 M more steps of the rough
+  curriculum, so part of the gain may just be extra training (it also improved the policy on the
+  training model, e.g. rough 20 → 57 %). (2) Slope performance on the training model got *worse*
+  (90 → 60 %, falls 3 → 33 %). (3) The "real" motor is itself a model I wrote, so this shows the
+  pipeline works, not that it transfers to a physical Go1. With real motor logs only
+  `collect()` would change.
+
+### Reproduce (round 2)
+
+```bash
+# perceptive fine-tunes (each from the previous run; see models/go1_perceptive/config.json)
+OMP_NUM_THREADS=2 python -m quadruped_rl.train --env perceptive --init-from runs/perceptive_s2c \
+    --start-level 3 --terrain-probs 0.1 0.1 0.65 0.15 --n-envs 4 --max-minutes 130 --out runs/perceptive_r2
+OMP_NUM_THREADS=2 python -m quadruped_rl.train --env perceptive --init-from runs/perceptive_r2_ck2000000 \
+    --start-level 2 --terrain-probs 0.1 0.1 0.65 0.15 --hard-stairs-prob 0.35 --stairs-push-scale 0.25 \
+    --n-envs 4 --max-minutes 95 --out runs/perceptive_r3
+# stairs at 5 / 7.5 / 10 / 12.5 cm and flat speed
+python -m quadruped_rl.eval_rough --policy blind_s0=models/go1_rough_s0 \
+    --policy perceptive=models/go1_perceptive --seeds 30 --parts stairs speed --out results/stairs.json
+python -m quadruped_rl.eval_rough --policy "blind (round 1)=models/go1_rough_s0" \
+    --policy "perceptive (round 2)=models/go1_perceptive" --gif media/go1_stairs_compare.gif \
+    --stairs-gif --gif-seed 50000
+# actuator net: fit, fine-tune a blind policy with it, evaluate under all three motor models
+python -m quadruped_rl.actuator_net --policy models/go1_rough_s1 --out models/actuator_net.npz
+OMP_NUM_THREADS=2 python -m quadruped_rl.train --env rough --init-from models/go1_rough_s1 \
+    --actuator-mode net --start-level 3 --n-envs 3 --max-minutes 55 --out runs/actnet_ft
+python scripts/actuator_net_eval.py blind_s1_netft=runs/actnet_ft --seeds 30 \
+    --out results/actuator_net_eval_netft.json
+```
+
+
 ## How to run
 
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                                   # 35 tests, ~20 s
+pytest -q                                   # 56 tests, ~25 s
 
 # train (4 envs, 2 torch threads); stop gracefully after 40 min
 OMP_NUM_THREADS=2 python -m quadruped_rl.train --timesteps 10000000 --max-minutes 40 --out runs/main
@@ -331,6 +494,21 @@ python -m quadruped_rl.train --timesteps 2000000 --ablate feet_air_time feet_sli
 
 On Linux without a display, set `MUJOCO_GL=egl` for rendering (CI does this).
 
+### Live viewer
+
+`scripts/view.py` opens the interactive MuJoCo viewer (`mujoco.viewer.launch_passive`), loads a
+trained policy and cycles through flat ground, a slope, stairs and rough terrain, one episode
+each. The camera follows the trunk. The heightfield is rewritten in place on every reset, so the
+script calls `viewer.update_hfield(...)` after each reset to re-upload it.
+
+```bash
+# macOS: the passive viewer needs mjpython (installed with the mujoco wheel)
+mjpython scripts/view.py --policy models/go1_perceptive
+mjpython scripts/view.py --policy models/go1_rough_s0 --terrains stairs --step-height 0.075
+# Linux / Windows
+python scripts/view.py --policy models/go1_perceptive --terrains flat stairs --command 0.8
+```
+
 ## Repository layout
 
 ```
@@ -340,12 +518,18 @@ src/quadruped_rl/
   evaluate.py     evaluation metrics, random / stand-still baselines, learning curves, GIF rendering
   rough.py        Go1RoughEnv: heightfield terrains, pushes, curriculum, DR, actuator model
   recovery.py     scripted get-up controller (tuck -> roll -> stand)
-  eval_rough.py   terrain suite, push sweep, fall-recovery eval, comparison GIFs, curriculum plot
+  eval_rough.py   terrain suite, fixed-height stairs eval, speed sweep, push sweep, fall-recovery
+                  eval, comparison GIFs, curriculum plot
+  perceptive.py   Go1PerceptiveEnv: height scan, progress / clearance / collision rewards
+  actuator_net.py non-ideal motor model + learned actuator MLP (Hwangbo et al. 2019 style)
   assets/unitree_go1/   Menagerie Go1 model (BSD-3, unmodified)
 models/go1_ppo/   released policy (2.0 M steps) + observation normalizer (~1 MB)
 models/go1_rough_s{0,1}/  rough-terrain curriculum policies (2 seeds, 14 M fine-tuning steps each)
+models/go1_perceptive/    round-2 perceptive (height-scan) policy, r3 @ 1.5 M steps
 results/          evaluation JSON files behind every number above
-scripts/          checkpoint sweep, get-up tuning, actuator-gap eval, push-recovery plot
+models/actuator_net.npz   learned actuator network (2 x 32 softsign MLP, NumPy weights)
+scripts/          checkpoint sweep, get-up tuning, actuator-gap / actuator-net eval, push-recovery
+                  plot, README tables, live viewer (view.py)
 tests/            pytest suite (Gymnasium API check, determinism, termination, DR, PPO smoke test)
 ```
 
@@ -355,10 +539,11 @@ tests/            pytest suite (Gymnasium API check, determinism, termination, D
 - Add a full command space (v_y, yaw rate) and a curriculum over the command range to fix the
   under-tracking at high speeds.
 - Bridge sim-to-real: drop the privileged base linear velocity from the observation (or estimate it)
-  and add sensor noise. Latency, motor strength and pushes are done (rough-terrain section). A learned
-  actuator net needs real motor logs.
-- Stairs: add a height scan (or a terrain-estimating history encoder) so the policy can see steps
-  instead of stopping in front of them. Also learn the get-up instead of scripting it.
+  and add sensor noise. Latency, motor strength and pushes are done (rough-terrain section). The
+  actuator-net pipeline is done (round 2) but fitted to a simulated "real" motor; it needs real motor logs.
+- Stairs: the height scan gets 7.5 cm stairs to 60–70 % climbed, but 10 cm needs far more training
+  (r3 was stopped at 1.5 M steps), probably a less crouched gait, and a lower fall rate on the way down.
+  Also learn the get-up instead of scripting it.
 - Port the environment to MJX/JAX to train thousands of envs in parallel on a GPU.
 
 ## Credits
